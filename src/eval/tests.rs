@@ -1111,4 +1111,40 @@ mod tests {
         // Should fail because no block provided
         assert!(result.is_err(), "watch without block should fail");
     }
+
+    // === Stale command lookup (issue #38) ===
+
+    #[cfg(unix)]
+    #[test]
+    fn test_command_removed_after_lookup_is_an_error_value() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tool = dir.path().join("hsab-gone-tool");
+        std::fs::write(&tool, "#!/bin/sh\necho hi\n").expect("write");
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+        let mut eval = Evaluator::new();
+        eval.resolver = crate::resolver::ExecutableResolver::with_path(vec![dir
+            .path()
+            .to_string_lossy()
+            .to_string()]);
+        assert!(eval.resolver.is_executable("hsab-gone-tool"));
+        std::fs::remove_file(&tool).expect("remove");
+
+        let program = parse(lex("hsab-gone-tool").expect("lex")).expect("parse");
+        let result = eval.eval(&program).expect("should not abort");
+        assert_eq!(result.exit_code, 127);
+        assert!(
+            matches!(
+                eval.stack.as_slice(),
+                [Value::Error {
+                    code: Some(127),
+                    ..
+                }]
+            ),
+            "stack: {:?}",
+            eval.stack
+        );
+    }
 }

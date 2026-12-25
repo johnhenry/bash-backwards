@@ -638,3 +638,43 @@ mod command_boundary {
         assert_eq!(stack.last(), Some(&Value::Nil));
     }
 }
+
+// === Commands that cannot be started (issue #38) ===
+
+/// A command can pass the executable lookup and still fail to start, for
+/// example when it was removed after the lookup was cached. An executable
+/// script whose interpreter does not exist fails in the same way.
+#[test]
+#[cfg(unix)]
+fn test_command_that_cannot_start_is_an_error_value() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("broken");
+    std::fs::write(&script, "#!/no/such/interpreter\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut evaluator = Evaluator::new();
+    let program = parse(lex(script.to_str().unwrap()).unwrap()).unwrap();
+    let result = evaluator.eval(&program).expect("should not abort");
+    assert_eq!(result.exit_code, 127);
+
+    match evaluator.stack() {
+        [hsab::Value::Error {
+            kind,
+            message,
+            code,
+            command,
+            ..
+        }] => {
+            assert_eq!(kind, "command");
+            assert!(message.contains("No such file"), "message: {}", message);
+            assert_eq!(*code, Some(127));
+            assert_eq!(command.as_deref(), script.to_str());
+        }
+        other => panic!("expected one Error value, got {:?}", other),
+    }
+
+    let program = parse(lex("error?").unwrap()).unwrap();
+    assert_eq!(evaluator.eval(&program).unwrap().exit_code, 0);
+}
