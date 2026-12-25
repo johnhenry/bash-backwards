@@ -457,9 +457,9 @@ Pushes the current number of items on the stack:
 When running interactively, hsab shows a **stack hint** below your input. This gives you real-time visibility into stack contents:
 
 ```bash
-hsab-0.5.0£ 1 2 3
+hsab-0.2.0£ 1 2 3
 1 2 3
-hsab-0.5.0¢ plus
+hsab-0.2.0¢ plus
 1 2 3
 ```
 
