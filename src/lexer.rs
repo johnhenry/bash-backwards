@@ -608,15 +608,25 @@ pub fn lex_spanned(input: &str) -> Result<Vec<(Token, Span)>, LexError> {
     let mut rest = stripped.as_str();
     let mut out: Vec<(Token, Span)> = Vec::new();
 
+    // Position of the last token, moved along so that each part of the input
+    // is searched for newlines only once
+    let mut pos = 0;
+    let mut line = 1;
+    let mut line_start = 0;
+
     loop {
         let trimmed = rest.trim_start();
         if trimmed.is_empty() {
             break;
         }
         let offset = stripped.len() - trimmed.len();
-        let before = &stripped[..offset];
-        let line = before.matches('\n').count() + 1;
-        let col = offset - before.rfind('\n').map(|i| i + 1).unwrap_or(0) + 1;
+        let passed = &stripped[pos..offset];
+        line += passed.matches('\n').count();
+        if let Some(i) = passed.rfind('\n') {
+            line_start = pos + i + 1;
+        }
+        pos = offset;
+        let col = offset - line_start + 1;
 
         match token(trimmed) {
             Ok((next, tok)) => {
@@ -1106,5 +1116,43 @@ mod tests {
         // Empty backtick sequence should error
         let result = lex("``");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn spans_across_lines_gaps_and_multiline_tokens() {
+        let input = "a  bé c\n\n  d \"\"\"x\ny\"\"\" e\nf";
+        let spans: Vec<Span> = lex_spanned(input)
+            .unwrap()
+            .into_iter()
+            .map(|(_, span)| span)
+            .collect();
+        assert_eq!(
+            spans,
+            vec![(1, 1), (1, 4), (1, 8), (3, 3), (3, 5), (4, 6), (5, 1)]
+        );
+    }
+
+    /// Issue #38: finding a token's position rescanned the input from the
+    /// start, so 16 times the tokens took about 256 times as long.
+    #[test]
+    fn lex_spanned_time_grows_with_input_length() {
+        let time = |tokens: usize| {
+            let input = "ab ".repeat(tokens);
+            (0..3)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    assert_eq!(lex_spanned(&input).unwrap().len(), tokens);
+                    start.elapsed()
+                })
+                .min()
+                .unwrap()
+        };
+        let (small, large) = (time(4_000), time(64_000));
+        assert!(
+            large < small * 80,
+            "4,000 tokens took {:?}, 64,000 took {:?}",
+            small,
+            large
+        );
     }
 }
