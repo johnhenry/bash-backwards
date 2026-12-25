@@ -503,13 +503,28 @@ impl Evaluator {
 // Structured-returning core builtins (issue #27)
 // ============================================
 
+/// Modification time as a Unix timestamp in whole seconds
+#[cfg(unix)]
+pub(crate) fn modified_timestamp(meta: &fs::Metadata) -> i64 {
+    use std::os::unix::fs::MetadataExt;
+    meta.mtime()
+}
+
+/// Modification time as a Unix timestamp in whole seconds; 0 if unknown
+#[cfg(not(unix))]
+pub(crate) fn modified_timestamp(meta: &fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
+}
+
 impl Evaluator {
     /// ls-t: [path] ls-t -> Table{name, type, size, modified}
     ///
     /// Structured directory listing. `type` is file/dir/symlink/other
     /// (symlinks are not followed). Additive: plain `ls` is unchanged.
     pub(crate) fn builtin_ls_t(&mut self) -> Result<(), EvalError> {
-        use std::os::unix::fs::MetadataExt;
         use std::path::PathBuf;
 
         let dir_path = if let Some(val) = self.stack.last() {
@@ -556,7 +571,7 @@ impl Evaluator {
                     } else {
                         "other"
                     };
-                    (ft.to_string(), meta.len() as i64, meta.mtime())
+                    (ft.to_string(), meta.len() as i64, modified_timestamp(&meta))
                 }
                 Err(_) => ("unknown".to_string(), 0, 0),
             };

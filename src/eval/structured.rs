@@ -1270,8 +1270,8 @@ impl Evaluator {
     }
 
     pub(crate) fn builtin_ls_table(&mut self) -> Result<(), EvalError> {
+        use super::shell_native::modified_timestamp;
         use std::fs;
-        use std::os::unix::fs::MetadataExt;
 
         let dir_path = if let Some(val) = self.stack.last() {
             if let Some(s) = val.as_arg() {
@@ -1317,7 +1317,7 @@ impl Evaluator {
                     "other"
                 };
                 let sz = meta.len();
-                let mod_time = meta.mtime();
+                let mod_time = modified_timestamp(meta);
                 (ft.to_string(), sz, mod_time)
             } else {
                 ("unknown".to_string(), 0, 0)
