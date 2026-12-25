@@ -449,8 +449,8 @@ Notes:
   `size` is bytes, `modified` is a Unix timestamp.
 - `ps-t` reads `/proc` on Linux and shells out to `ps` on macOS; `cpu` is
   cumulative CPU seconds, `mem` is resident set size in bytes.
-- `history-t` reads the saved REPL history file (`~/.hsab_history`); the
-  current session's entries appear after they are flushed on exit.
+- `history-t` lists the saved REPL history file (`~/.hsab_history`, written
+  on exit) followed by the lines entered in the current session.
 - Column order is deterministic (IndexMap insertion order).
 
 ```hsab

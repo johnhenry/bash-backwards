@@ -381,7 +381,7 @@ fn test_ps_t_returns_table() {
     assert_eq!(output.trim(), "table");
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn test_ps_t_contains_processes() {
     // At least our own process should be listed

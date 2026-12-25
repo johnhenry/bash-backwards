@@ -25,6 +25,16 @@ In bash, each command is a fresh start. In hsab, intermediate results live on th
 
 ## Quick Start
 
+With [Homebrew](https://brew.sh):
+
+```bash
+brew install johnhenry/tap/hsab
+hsab init       # Install stdlib
+hsab            # Start REPL
+```
+
+From source:
+
 ```bash
 cargo build --release
 cp target/release/hsab /usr/local/bin/

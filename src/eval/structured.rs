@@ -3,6 +3,11 @@ use crate::ast::{Expr, Value};
 use indexmap::IndexMap;
 use std::path::{Path, PathBuf};
 
+/// A table row as a record, keyed by column name
+fn row_record(columns: &[String], row: &[Value]) -> Value {
+    Value::Map(columns.iter().cloned().zip(row.iter().cloned()).collect())
+}
+
 impl Evaluator {
     pub(crate) fn builtin_typeof(&mut self) -> Result<(), EvalError> {
         let val = self
@@ -382,34 +387,7 @@ impl Evaluator {
 
         match table {
             Value::Table { columns, rows } => {
-                let mut filtered_rows = Vec::new();
-
-                for row in rows {
-                    let record: IndexMap<String, Value> = columns
-                        .iter()
-                        .zip(row.iter())
-                        .map(|(k, v)| (k.clone(), v.clone()))
-                        .collect();
-
-                    let saved_stack = std::mem::take(&mut self.stack);
-                    self.stack.push(Value::Map(record.clone()));
-
-                    for expr in &pred_block {
-                        self.eval_expr(expr)?;
-                    }
-
-                    let keep = self.last_exit_code == 0;
-                    self.stack = saved_stack;
-
-                    if keep {
-                        filtered_rows.push(row);
-                    }
-                }
-
-                self.stack.push(Value::Table {
-                    columns,
-                    rows: filtered_rows,
-                });
+                self.filter_rows(columns, rows, pred_block, true)?;
             }
             _ => {
                 return Err(EvalError::TypeError {
@@ -421,6 +399,53 @@ impl Evaluator {
 
         self.last_exit_code = 0;
         Ok(())
+    }
+
+    /// Run `block` on a stack of its own that starts with `seed`, and return
+    /// that stack. The evaluator's stack is put back whether or not the block
+    /// fails.
+    pub(crate) fn eval_isolated(
+        &mut self,
+        block: &[Expr],
+        seed: Vec<Value>,
+    ) -> Result<Vec<Value>, EvalError> {
+        let saved_stack = std::mem::replace(&mut self.stack, seed);
+        let result = block.iter().try_for_each(|expr| self.eval_expr(expr));
+        let block_stack = std::mem::replace(&mut self.stack, saved_stack);
+        result.map(|()| block_stack)
+    }
+
+    /// Push the table with only the rows for which `block` succeeds
+    /// (`keep_matches`) or fails (`!keep_matches`). If the block errors, the
+    /// table and block go back on the stack.
+    pub(crate) fn filter_rows(
+        &mut self,
+        columns: Vec<String>,
+        mut rows: Vec<Vec<Value>>,
+        block: Vec<Expr>,
+        keep_matches: bool,
+    ) -> Result<(), EvalError> {
+        let keep: Result<Vec<bool>, EvalError> = rows
+            .iter()
+            .map(|row| {
+                self.eval_isolated(&block, vec![row_record(&columns, row)])?;
+                Ok((self.last_exit_code == 0) == keep_matches)
+            })
+            .collect();
+
+        match keep {
+            Ok(keep) => {
+                let mut keep = keep.into_iter();
+                rows.retain(|_| keep.next().unwrap_or(false));
+                self.stack.push(Value::Table { columns, rows });
+                Ok(())
+            }
+            Err(e) => {
+                self.stack.push(Value::Table { columns, rows });
+                self.stack.push(Value::Block(block));
+                Err(e)
+            }
+        }
     }
 
     pub(crate) fn builtin_sort_by(&mut self) -> Result<(), EvalError> {
@@ -630,36 +655,33 @@ impl Evaluator {
     /// row pushed as a Record; the block's result (top of stack) becomes
     /// the cell value.
     pub(crate) fn builtin_add_column(&mut self) -> Result<(), EvalError> {
+        let name_value = self.stack.last().cloned();
         let name = self.pop_string()?;
         let block = self.pop_block()?;
-        let (mut columns, rows) = self.pop_table("add-column")?;
+        let (mut columns, mut rows) = self.pop_table("add-column")?;
 
-        let mut new_rows: Vec<Vec<Value>> = Vec::with_capacity(rows.len());
-        for row in rows {
-            let record: IndexMap<String, Value> = columns
-                .iter()
-                .zip(row.iter())
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-
-            let saved_stack = std::mem::take(&mut self.stack);
-            self.stack.push(Value::Map(record));
-            for expr in &block {
-                self.eval_expr(expr)?;
+        let cells: Result<Vec<Value>, EvalError> = rows
+            .iter()
+            .map(|row| {
+                let mut stack = self.eval_isolated(&block, vec![row_record(&columns, row)])?;
+                Ok(stack.pop().unwrap_or(Value::Nil))
+            })
+            .collect();
+        let cells = match cells {
+            Ok(cells) => cells,
+            Err(e) => {
+                self.stack.push(Value::Table { columns, rows });
+                self.stack.push(Value::Block(block));
+                self.stack.extend(name_value);
+                return Err(e);
             }
-            let cell = self.stack.pop().unwrap_or(Value::Nil);
-            self.stack = saved_stack;
+        };
 
-            let mut new_row = row;
-            new_row.push(cell);
-            new_rows.push(new_row);
+        for (row, cell) in rows.iter_mut().zip(cells) {
+            row.push(cell);
         }
-
         columns.push(name);
-        self.stack.push(Value::Table {
-            columns,
-            rows: new_rows,
-        });
+        self.stack.push(Value::Table { columns, rows });
         self.last_exit_code = 0;
         Ok(())
     }
@@ -670,35 +692,38 @@ impl Evaluator {
     /// the current cell value pushed; the block's result replaces the cell.
     pub(crate) fn builtin_map_column(&mut self) -> Result<(), EvalError> {
         let block = self.pop_block()?;
+        let col_value = self.stack.last().cloned();
         let col = self.pop_string()?;
-        let (columns, rows) = self.pop_table("map-column")?;
+        let (columns, mut rows) = self.pop_table("map-column")?;
 
         let col_idx = columns.iter().position(|c| c == &col).ok_or_else(|| {
             EvalError::ExecError(format!("map-column: column '{}' not found", col))
         })?;
 
-        let mut new_rows: Vec<Vec<Value>> = Vec::with_capacity(rows.len());
-        for mut row in rows {
-            let cell = row.get(col_idx).cloned().unwrap_or(Value::Nil);
-
-            let saved_stack = std::mem::take(&mut self.stack);
-            self.stack.push(cell);
-            for expr in &block {
-                self.eval_expr(expr)?;
+        let cells: Result<Vec<Value>, EvalError> = rows
+            .iter()
+            .map(|row| {
+                let cell = row.get(col_idx).cloned().unwrap_or(Value::Nil);
+                let mut stack = self.eval_isolated(&block, vec![cell])?;
+                Ok(stack.pop().unwrap_or(Value::Nil))
+            })
+            .collect();
+        let cells = match cells {
+            Ok(cells) => cells,
+            Err(e) => {
+                self.stack.push(Value::Table { columns, rows });
+                self.stack.extend(col_value);
+                self.stack.push(Value::Block(block));
+                return Err(e);
             }
-            let new_cell = self.stack.pop().unwrap_or(Value::Nil);
-            self.stack = saved_stack;
+        };
 
-            if col_idx < row.len() {
-                row[col_idx] = new_cell;
+        for (row, new_cell) in rows.iter_mut().zip(cells) {
+            if let Some(cell) = row.get_mut(col_idx) {
+                *cell = new_cell;
             }
-            new_rows.push(row);
         }
-
-        self.stack.push(Value::Table {
-            columns,
-            rows: new_rows,
-        });
+        self.stack.push(Value::Table { columns, rows });
         self.last_exit_code = 0;
         Ok(())
     }
@@ -1245,8 +1270,8 @@ impl Evaluator {
     }
 
     pub(crate) fn builtin_ls_table(&mut self) -> Result<(), EvalError> {
+        use super::shell_native::modified_timestamp;
         use std::fs;
-        use std::os::unix::fs::MetadataExt;
 
         let dir_path = if let Some(val) = self.stack.last() {
             if let Some(s) = val.as_arg() {
@@ -1292,7 +1317,7 @@ impl Evaluator {
                     "other"
                 };
                 let sz = meta.len();
-                let mod_time = meta.mtime();
+                let mod_time = modified_timestamp(meta);
                 (ft.to_string(), sz, mod_time)
             } else {
                 ("unknown".to_string(), 0, 0)

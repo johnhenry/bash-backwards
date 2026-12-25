@@ -50,7 +50,18 @@ impl Evaluator {
         } else {
             format!("{} {}", cmd, args.join(" "))
         };
-        let (stdout, stderr, exit_code) = self.execute_native_raw(cmd, args)?;
+        let (stdout, stderr, exit_code) = match self.execute_native_raw(cmd, args) {
+            Ok(result) => result,
+            // The command could not be started, for example because it was
+            // removed after its lookup was cached. Same exit codes as sh.
+            Err(e) => {
+                let code = match e.kind() {
+                    std::io::ErrorKind::NotFound => 127,
+                    _ => 126,
+                };
+                (Vec::new(), format!("{}: {}", cmd, e).into_bytes(), code)
+            }
+        };
         self.last_exit_code = exit_code;
 
         if exit_code != 0 {
@@ -86,7 +97,9 @@ impl Evaluator {
         cmd: &str,
         args: Vec<String>,
     ) -> Result<(String, i32), EvalError> {
-        let (stdout, _stderr, exit_code) = self.execute_native_raw(cmd, args)?;
+        let (stdout, _stderr, exit_code) = self
+            .execute_native_raw(cmd, args)
+            .map_err(|e| EvalError::ExecError(format!("{}: {}", cmd, e)))?;
         Ok((String::from_utf8_lossy(&stdout).to_string(), exit_code))
     }
 
@@ -94,11 +107,12 @@ impl Evaluator {
     ///
     /// Returns `(stdout, stderr, exit_code)`. In interactive (non-captured)
     /// mode both byte buffers are empty because output goes to the terminal.
+    /// `Err` means the command could not be started at all.
     pub(crate) fn execute_native_raw(
         &mut self,
         cmd: &str,
         args: Vec<String>,
-    ) -> Result<(Vec<u8>, Vec<u8>, i32), EvalError> {
+    ) -> std::io::Result<(Vec<u8>, Vec<u8>, i32)> {
         // Only run interactively if:
         // 1. capture_mode is false (nothing will consume the output)
         // 2. stdout is a TTY (we're in an interactive context)
@@ -112,8 +126,7 @@ impl Evaluator {
                 .stdin(Stdio::inherit())
                 .stdout(Stdio::inherit())
                 .stderr(Stdio::inherit())
-                .status()
-                .map_err(|e| EvalError::ExecError(format!("{}: {}", cmd, e)))?;
+                .status()?;
 
             Ok((Vec::new(), Vec::new(), status.code().unwrap_or(-1)))
         } else {
@@ -121,8 +134,7 @@ impl Evaluator {
             let output = Command::new(cmd)
                 .args(&args)
                 .current_dir(&self.cwd)
-                .output()
-                .map_err(|e| EvalError::ExecError(format!("{}: {}", cmd, e)))?;
+                .output()?;
 
             let exit_code = output.status.code().unwrap_or(-1);
 

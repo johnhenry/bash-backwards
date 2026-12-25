@@ -503,13 +503,41 @@ impl Evaluator {
 // Structured-returning core builtins (issue #27)
 // ============================================
 
+/// Seconds in a `ps` cputime: `[[DD-]HH:]MM:SS[.ss]`
+///
+/// macOS prints minutes without a limit (`3079:09.68`); other versions of ps
+/// use hours and days.
+#[cfg(any(target_os = "macos", test))]
+fn parse_cputime(text: &str) -> f64 {
+    let (days, time) = text.split_once('-').unwrap_or(("0", text));
+    let seconds = time.split(':').fold(0.0, |total, part| {
+        total * 60.0 + part.parse::<f64>().unwrap_or(0.0)
+    });
+    days.parse::<f64>().unwrap_or(0.0) * 86400.0 + seconds
+}
+
+/// Modification time as a Unix timestamp in whole seconds
+#[cfg(unix)]
+pub(crate) fn modified_timestamp(meta: &fs::Metadata) -> i64 {
+    use std::os::unix::fs::MetadataExt;
+    meta.mtime()
+}
+
+/// Modification time as a Unix timestamp in whole seconds; 0 if unknown
+#[cfg(not(unix))]
+pub(crate) fn modified_timestamp(meta: &fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
+}
+
 impl Evaluator {
     /// ls-t: [path] ls-t -> Table{name, type, size, modified}
     ///
     /// Structured directory listing. `type` is file/dir/symlink/other
     /// (symlinks are not followed). Additive: plain `ls` is unchanged.
     pub(crate) fn builtin_ls_t(&mut self) -> Result<(), EvalError> {
-        use std::os::unix::fs::MetadataExt;
         use std::path::PathBuf;
 
         let dir_path = if let Some(val) = self.stack.last() {
@@ -556,7 +584,7 @@ impl Evaluator {
                     } else {
                         "other"
                     };
-                    (ft.to_string(), meta.len() as i64, meta.mtime())
+                    (ft.to_string(), meta.len() as i64, modified_timestamp(&meta))
                 }
                 Err(_) => ("unknown".to_string(), 0, 0),
             };
@@ -618,12 +646,11 @@ impl Evaluator {
 
     /// history-t: history-t -> Table{index, command}
     ///
-    /// MVP (issue #27): reads the saved REPL history file
-    /// (~/.hsab_history). The current session's in-memory entries are only
-    /// visible after they are flushed on REPL exit.
+    /// The saved REPL history file (~/.hsab_history), which the REPL writes on
+    /// exit, followed by the lines entered in this session.
     pub(crate) fn builtin_history_t(&mut self) -> Result<(), EvalError> {
         let columns = vec!["index".to_string(), "command".to_string()];
-        let mut rows: Vec<Vec<Value>> = Vec::new();
+        let mut lines: Vec<String> = Vec::new();
 
         let history_path = std::env::var("HOME")
             .map(|h| Path::new(&h).join(".hsab_history"))
@@ -631,15 +658,21 @@ impl Evaluator {
 
         if let Some(path) = history_path {
             if let Ok(content) = fs::read_to_string(&path) {
-                for (i, line) in content
-                    .lines()
-                    .filter(|l| !l.is_empty() && *l != "#V2")
-                    .enumerate()
-                {
-                    rows.push(vec![Value::Int(i as i64), Value::Literal(line.to_string())]);
-                }
+                lines.extend(
+                    content
+                        .lines()
+                        .filter(|l| !l.is_empty() && *l != "#V2")
+                        .map(str::to_string),
+                );
             }
         }
+        lines.extend(self.session_history.iter().cloned());
+
+        let rows = lines
+            .into_iter()
+            .enumerate()
+            .map(|(i, line)| vec![Value::Int(i as i64), Value::Literal(line)])
+            .collect();
 
         self.stack.push(Value::Table { columns, rows });
         self.last_exit_code = 0;
@@ -740,13 +773,7 @@ impl Evaluator {
                 continue;
             }
             let pid: i64 = fields[0].parse().unwrap_or(0);
-            // cputime is MM:SS.ss
-            let cpu: f64 = {
-                let parts: Vec<&str> = fields[1].split(':').collect();
-                let mins: f64 = parts.first().and_then(|m| m.parse().ok()).unwrap_or(0.0);
-                let secs: f64 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0.0);
-                mins * 60.0 + secs
-            };
+            let cpu = parse_cputime(fields[1]);
             let mem: i64 = fields[2].parse::<i64>().unwrap_or(0) * 1024; // rss is KB
             let status = fields[3].to_string();
             let name = fields[4..].join(" ");
@@ -780,5 +807,22 @@ impl Evaluator {
         });
         self.last_exit_code = 0;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_cputime;
+
+    #[test]
+    fn cputime_formats() {
+        for (text, seconds) in [
+            ("0:01.50", 1.5),
+            ("3079:09.68", 3079.0 * 60.0 + 9.68),
+            ("2:03:04.50", 2.0 * 3600.0 + 3.0 * 60.0 + 4.5),
+            ("1-02:03:04", 86400.0 + 2.0 * 3600.0 + 3.0 * 60.0 + 4.0),
+        ] {
+            assert!((parse_cputime(text) - seconds).abs() < 1e-6, "{}", text);
+        }
     }
 }

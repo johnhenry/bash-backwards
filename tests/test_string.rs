@@ -293,19 +293,15 @@ fn test_len_whitespace_only() {
 
 #[test]
 fn test_len_unicode_emoji() {
-    // Emoji should count as one character
-    let _output = eval(r#""hello world" len"#).unwrap();
-    // The emoji is 2 chars in this context (surrogate pair handling may vary)
-    // Let's test with a simple multi-byte char
-    let output2 = eval(r#""cafe" len"#).unwrap();
-    assert_eq!(output2.trim(), "4");
+    // One code point, four bytes in UTF-8
+    assert_eq!(eval(r#""🦀" len"#).unwrap().trim(), "1");
+    assert_eq!(eval(r#""hi 🦀!" len"#).unwrap().trim(), "5");
 }
 
 #[test]
 fn test_len_unicode_multibyte() {
-    // Chinese characters
-    let output = eval(r#""abc" len"#).unwrap();
-    assert_eq!(output.trim(), "3");
+    assert_eq!(eval(r#""café" len"#).unwrap().trim(), "4");
+    assert_eq!(eval(r#""日本語" len"#).unwrap().trim(), "3");
 }
 
 #[test]

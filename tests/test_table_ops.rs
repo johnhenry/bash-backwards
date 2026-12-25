@@ -233,3 +233,51 @@ fn test_sort_by_desc_is_reverse_of_sort_by() {
     let desc_lines: Vec<&str> = desc.trim().lines().collect();
     assert_eq!(asc_lines, desc_lines);
 }
+
+// === A failing block must not touch the caller's stack (issue #38) ===
+
+/// Evaluate `setup`, then `op`, which must fail; return the stack after each.
+fn stacks_around_error(setup: &str, op: &str) -> (String, String) {
+    let mut evaluator = Evaluator::new();
+    let program = parse(lex(setup).unwrap()).unwrap();
+    evaluator.eval(&program).unwrap();
+    let before = format!("{:?}", evaluator.stack());
+
+    let program = parse(lex(op).unwrap()).unwrap();
+    assert!(evaluator.eval(&program).is_err(), "{} should fail", op);
+    (before, format!("{:?}", evaluator.stack()))
+}
+
+#[test]
+fn test_where_error_leaves_stack_alone() {
+    let setup = format!("marker-before {} #[1 0 div]", TN_TABLE);
+    let (before, after) = stacks_around_error(&setup, "where");
+    assert_eq!(before, after);
+}
+
+#[test]
+fn test_reject_where_error_leaves_stack_alone() {
+    let setup = format!("marker-before {} #[1 0 div]", TN_TABLE);
+    let (before, after) = stacks_around_error(&setup, "reject-where");
+    assert_eq!(before, after);
+}
+
+#[test]
+fn test_add_column_error_leaves_stack_alone() {
+    let setup = format!(r#"marker-before {} #[1 0 div] "x""#, TN_TABLE);
+    let (before, after) = stacks_around_error(&setup, "add-column");
+    assert_eq!(before, after);
+}
+
+#[test]
+fn test_map_column_error_leaves_stack_alone() {
+    let setup = format!(r#"marker-before {} "n" #[1 0 div]"#, TN_TABLE);
+    let (before, after) = stacks_around_error(&setup, "map-column");
+    assert_eq!(before, after);
+}
+
+#[test]
+fn test_parallel_map_list_block_error_keeps_the_rest_of_the_stack() {
+    let (_, after) = stacks_around_error("marker-before", "#[a 1 0 div] #[dup] 2 parallel-map");
+    assert!(after.contains("marker-before"), "stack was {}", after);
+}

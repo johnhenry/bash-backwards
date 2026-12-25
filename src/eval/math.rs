@@ -146,16 +146,13 @@ fn num_mul(a: Num, b: Num) -> Num {
 /// a / b with promotion: exact Int division stays Int, otherwise float
 fn num_div(a: Num, b: Num) -> Num {
     match (&a, &b) {
-        (Num::Int(x), Num::Int(y)) => {
-            if x % y == 0 {
-                match x.checked_div(*y) {
-                    Some(r) => Num::Int(r),
-                    None => Num::Float(*x as f64 / *y as f64),
-                }
-            } else {
-                Num::Float(*x as f64 / *y as f64)
-            }
-        }
+        (Num::Int(x), Num::Int(y)) => match x.checked_rem(*y) {
+            Some(0) => Num::Int(x / y),
+            Some(_) => Num::Float(*x as f64 / *y as f64),
+            // i64::MIN / -1 = 2^63, one more than i64::MAX (the caller has
+            // already rejected y == 0, the only other None)
+            None => Num::Big(BigUint::from(x.unsigned_abs())),
+        },
         (Num::Big(x), Num::Big(y)) => {
             if x % y == BigUint::from(0u32) {
                 Num::Big(x / y)
@@ -170,7 +167,10 @@ fn num_div(a: Num, b: Num) -> Num {
 /// a % b with promotion
 fn num_mod(a: Num, b: Num) -> Num {
     match (&a, &b) {
-        (Num::Int(x), Num::Int(y)) => Num::Int(x.checked_rem(*y).unwrap_or(0)),
+        // i64 has no room for the quotient of i64::MIN / -1, so % panics on it,
+        // but the remainder of any division by -1 is 0
+        (Num::Int(_), Num::Int(-1)) => Num::Int(0),
+        (Num::Int(x), Num::Int(y)) => Num::Int(x % y),
         (Num::Big(x), Num::Big(y)) => Num::Big(x % y),
         _ => Num::Float(a.to_f64() % b.to_f64()),
     }

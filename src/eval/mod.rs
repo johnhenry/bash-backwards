@@ -192,6 +192,8 @@ pub struct Evaluator {
     pub(crate) pending_statement_spans: Vec<crate::lexer::Span>,
     /// Span of the top-level statement currently executing (issue #33)
     pub(crate) current_span: Option<crate::lexer::Span>,
+    /// Lines entered in this session, for history-t
+    pub(crate) session_history: Vec<String>,
     /// Counter for generating unique future IDs
     pub(crate) future_counter: u32,
     /// Handles to background threads for futures (for cleanup)
@@ -279,6 +281,7 @@ impl Evaluator {
             snapshot_counter: 0,
             pending_statement_spans: Vec::new(),
             current_span: None,
+            session_history: Vec::new(),
             future_counter: 0,
             future_handles: HashMap::new(),
             futures: indexmap::IndexMap::new(),
@@ -292,6 +295,11 @@ impl Evaluator {
     /// Get a reference to the current stack (for debugging)
     pub fn stack(&self) -> &[Value] {
         &self.stack
+    }
+
+    /// Record a line entered in this session, so that history-t can list it
+    pub fn record_history(&mut self, line: &str) {
+        self.session_history.push(line.to_string());
     }
 
     /// Enable or disable trace mode

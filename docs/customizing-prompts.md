@@ -69,9 +69,9 @@ These variables are available in your prompt definitions:
 ### Version Info
 | Variable | Description | Example |
 |----------|-------------|---------|
-| `$_VERSION` | Full version string | `"0.1.0"` |
+| `$_VERSION` | Full version string | `"0.2.0"` |
 | `$_VERSION_MAJOR` | Major version | `"0"` |
-| `$_VERSION_MINOR` | Minor version | `"1"` |
+| `$_VERSION_MINOR` | Minor version | `"2"` |
 | `$_VERSION_PATCH` | Patch version | `"0"` |
 
 ### Shell State

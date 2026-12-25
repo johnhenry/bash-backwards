@@ -202,3 +202,18 @@ fn test_repl_smoke_eof_exits_cleanly() {
     // Ctrl-D / EOF on stdin should exit without error
     hsab().write_stdin("hello echo\n").assert().success();
 }
+
+// === history-t in a live REPL (issue #38) ===
+
+#[test]
+fn test_history_t_lists_saved_and_current_session() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join(".hsab_history"), "#V2\nfrom-before\n").unwrap();
+
+    hsab()
+        .env("HOME", home.path())
+        .write_stdin("1 2 plus\ndrop\nhistory-t\n.s\n")
+        .assert()
+        .success()
+        .stdout(predicate::str::is_match("from-before.*1 2 plus.*drop.*history-t").unwrap());
+}
