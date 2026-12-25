@@ -1132,22 +1132,37 @@ mod tests {
         );
     }
 
+    /// CPU time used by this thread. Unlike the time on the clock, it does not
+    /// grow while other programs keep the machine busy.
+    #[cfg(unix)]
+    fn thread_cpu_time() -> std::time::Duration {
+        let mut now = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `now` is a valid timespec for the call to fill in
+        let result = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut now) };
+        assert_eq!(result, 0);
+        std::time::Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
+    }
+
     /// Issue #38: finding a token's position rescanned the input from the
     /// start, so 64 times the tokens took about 500 times as long (debug build).
+    #[cfg(unix)]
     #[test]
     fn lex_spanned_time_grows_with_input_length() {
-        let time = |tokens: usize| {
+        let time = |tokens: usize, runs: usize| {
             let input = "ab ".repeat(tokens);
-            (0..2)
+            (0..runs)
                 .map(|_| {
-                    let start = std::time::Instant::now();
+                    let start = thread_cpu_time();
                     assert_eq!(lex_spanned(&input).unwrap().len(), tokens);
-                    start.elapsed()
+                    thread_cpu_time() - start
                 })
                 .min()
                 .unwrap()
         };
-        let (small, large) = (time(2_000), time(128_000));
+        let (small, large) = (time(2_000, 10), time(128_000, 2));
         assert!(
             large < small * 200,
             "2,000 tokens took {:?}, 128,000 took {:?}",
