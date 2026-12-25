@@ -472,36 +472,7 @@ impl Evaluator {
             }
         };
 
-        let mut kept_rows = Vec::new();
-        for row in rows {
-            // Create a record for this row
-            let record: indexmap::IndexMap<String, Value> = columns
-                .iter()
-                .zip(row.iter())
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-
-            // Save stack to isolate predicate execution
-            let saved_stack = std::mem::take(&mut self.stack);
-            self.stack.push(Value::Map(record));
-
-            for expr in &block {
-                self.eval_expr(expr)?;
-            }
-
-            // Keep if predicate FAILS (exit code != 0)
-            let keep = self.last_exit_code != 0;
-            self.stack = saved_stack;
-
-            if keep {
-                kept_rows.push(row);
-            }
-        }
-
-        self.stack.push(Value::Table {
-            columns,
-            rows: kept_rows,
-        });
+        self.filter_rows(columns, rows, block, false)?;
         self.last_exit_code = 0;
         Ok(())
     }

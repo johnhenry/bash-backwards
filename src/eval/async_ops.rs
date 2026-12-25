@@ -425,9 +425,7 @@ impl Evaluator {
             Value::List(items) => items,
             Value::Block(exprs) => {
                 // Evaluate the block to produce a list of values
-                let saved_stack = std::mem::take(&mut self.stack);
-                self.eval_block(&exprs)?;
-                std::mem::replace(&mut self.stack, saved_stack)
+                self.eval_isolated(&exprs, Vec::new())?
             }
             _ => {
                 return Err(EvalError::TypeError {
