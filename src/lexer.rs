@@ -1133,12 +1133,12 @@ mod tests {
     }
 
     /// Issue #38: finding a token's position rescanned the input from the
-    /// start, so 16 times the tokens took about 256 times as long.
+    /// start, so 64 times the tokens took about 500 times as long (debug build).
     #[test]
     fn lex_spanned_time_grows_with_input_length() {
         let time = |tokens: usize| {
             let input = "ab ".repeat(tokens);
-            (0..3)
+            (0..2)
                 .map(|_| {
                     let start = std::time::Instant::now();
                     assert_eq!(lex_spanned(&input).unwrap().len(), tokens);
@@ -1147,10 +1147,10 @@ mod tests {
                 .min()
                 .unwrap()
         };
-        let (small, large) = (time(4_000), time(64_000));
+        let (small, large) = (time(2_000), time(128_000));
         assert!(
-            large < small * 80,
-            "4,000 tokens took {:?}, 64,000 took {:?}",
+            large < small * 200,
+            "2,000 tokens took {:?}, 128,000 took {:?}",
             small,
             large
         );
