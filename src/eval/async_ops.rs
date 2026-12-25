@@ -10,6 +10,14 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+/// Store the outcome of a future, unless it was cancelled in the meantime.
+fn resolve_future(state: &Mutex<FutureState>, outcome: FutureState) {
+    let mut guard = lock_or_recover(state);
+    if matches!(*guard, FutureState::Pending) {
+        *guard = outcome;
+    }
+}
+
 impl Evaluator {
     // === Core Async Operations ===
 
@@ -43,12 +51,10 @@ impl Evaluator {
                 Ok(_) => {
                     // Get result from stack (top value or Nil)
                     let result = eval.stack.pop().unwrap_or(Value::Nil);
-                    let mut guard = lock_or_recover(&state_clone);
-                    *guard = FutureState::Completed(Box::new(result));
+                    resolve_future(&state_clone, FutureState::Completed(Box::new(result)));
                 }
                 Err(e) => {
-                    let mut guard = lock_or_recover(&state_clone);
-                    *guard = FutureState::Failed(e.to_string());
+                    resolve_future(&state_clone, FutureState::Failed(e.to_string()));
                 }
             }
         });
@@ -284,10 +290,7 @@ impl Evaluator {
         // Spawn thread that sleeps then completes
         let handle = thread::spawn(move || {
             thread::sleep(Duration::from_millis(ms));
-            let mut guard = lock_or_recover(&state_clone);
-            if matches!(*guard, FutureState::Pending) {
-                *guard = FutureState::Completed(Box::new(Value::Nil));
-            }
+            resolve_future(&state_clone, FutureState::Completed(Box::new(Value::Nil)));
         });
 
         self.future_handles.insert(id.clone(), handle);
@@ -950,19 +953,19 @@ impl Evaluator {
                     match eval.eval_block(&transform_block) {
                         Ok(_) => {
                             let result = eval.stack.pop().unwrap_or(Value::Nil);
-                            let mut guard = lock_or_recover(&new_state_clone);
-                            *guard = FutureState::Completed(Box::new(result));
+                            resolve_future(
+                                &new_state_clone,
+                                FutureState::Completed(Box::new(result)),
+                            );
                         }
                         Err(e) => {
-                            let mut guard = lock_or_recover(&new_state_clone);
-                            *guard = FutureState::Failed(e.to_string());
+                            resolve_future(&new_state_clone, FutureState::Failed(e.to_string()));
                         }
                     }
                 }
                 Err(msg) => {
                     // Propagate failure
-                    let mut guard = lock_or_recover(&new_state_clone);
-                    *guard = FutureState::Failed(msg);
+                    resolve_future(&new_state_clone, FutureState::Failed(msg));
                 }
             }
         });

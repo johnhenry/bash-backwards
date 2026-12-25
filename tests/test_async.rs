@@ -472,3 +472,44 @@ fn test_futures_list_contains_ids() {
         output
     );
 }
+
+// === A cancelled future stays cancelled (issue #38) ===
+
+/// Cancel the future that `program` leaves on the stack while its block is
+/// still running, and return its status once the block must have finished.
+fn status_after_cancel(program: &str) -> String {
+    let mut evaluator = Evaluator::new();
+    let mut run = |input: &str| {
+        let program = parse(lex(input).unwrap()).unwrap();
+        evaluator.eval(&program).unwrap().output
+    };
+    run(program);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    run("dup future-cancel");
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    run("future-status swap drop")
+}
+
+#[test]
+fn test_cancelled_async_stays_cancelled() {
+    assert_eq!(
+        status_after_cancel("#[400 delay 42] async").trim(),
+        "cancelled"
+    );
+    assert_eq!(
+        status_after_cancel("#[400 delay 1 0 div] async").trim(),
+        "cancelled"
+    );
+}
+
+#[test]
+fn test_cancelled_future_map_stays_cancelled() {
+    assert_eq!(
+        status_after_cancel("#[1] async #[400 delay] future-map").trim(),
+        "cancelled"
+    );
+    assert_eq!(
+        status_after_cancel("#[400 delay 1 0 div] async #[dup] future-map").trim(),
+        "cancelled"
+    );
+}
