@@ -167,7 +167,10 @@ fn num_div(a: Num, b: Num) -> Num {
 /// a % b with promotion
 fn num_mod(a: Num, b: Num) -> Num {
     match (&a, &b) {
-        (Num::Int(x), Num::Int(y)) => Num::Int(x.checked_rem(*y).unwrap_or(0)),
+        // i64 has no room for the quotient of i64::MIN / -1, so % panics on it,
+        // but the remainder of any division by -1 is 0
+        (Num::Int(_), Num::Int(-1)) => Num::Int(0),
+        (Num::Int(x), Num::Int(y)) => Num::Int(x % y),
         (Num::Big(x), Num::Big(y)) => Num::Big(x % y),
         _ => Num::Float(a.to_f64() % b.to_f64()),
     }

@@ -182,3 +182,10 @@ fn test_div_int_min_by_minus_one_promotes_to_bigint() {
     let output = eval("-9223372036854775808 -1 div").unwrap();
     assert_eq!(output.trim(), "9223372036854775808");
 }
+
+#[test]
+fn test_mod_by_minus_one() {
+    assert_eq!(eval("-9223372036854775808 -1 mod").unwrap().trim(), "0");
+    assert_eq!(eval("7 -1 mod").unwrap().trim(), "0");
+    assert_eq!(eval("-7 3 mod").unwrap().trim(), "-1");
+}
