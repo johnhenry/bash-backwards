@@ -64,16 +64,33 @@ fn test_background_job_is_reaped_no_zombie() {
     let out = run(&mut evaluator, ".jobs");
     assert!(out.contains("Done"), "job should be Done: {}", out);
 
-    // The child must be fully reaped: /proc/<pid> gone or not in Z state
-    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{}/stat", pid)) {
-        // stat: "pid (comm) state ..." — state is first char after ") "
-        let state = stat
-            .rsplit(") ")
-            .next()
-            .and_then(|rest| rest.chars().next())
-            .unwrap_or('?');
-        assert_ne!(state, 'Z', "child {} is a zombie: {}", pid, stat);
-    }
+    // The child must be fully reaped, not left as a zombie
+    let state = process_state(pid);
+    assert_ne!(state, Some('Z'), "child {} is a zombie", pid);
+}
+
+/// State letter of a process (Z = zombie), or None if there is no such process.
+#[cfg(unix)]
+fn process_state(pid: u32) -> Option<char> {
+    let output = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .expect("ps should run");
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .chars()
+        .next()
+}
+
+/// The check above must be able to see a zombie, on every platform.
+#[test]
+#[cfg(unix)]
+fn test_process_state_sees_zombies() {
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(process_state(child.id()), Some('Z'));
+    child.wait().unwrap();
+    assert_eq!(process_state(child.id()), None);
 }
 
 #[test]
