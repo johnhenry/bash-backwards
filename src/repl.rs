@@ -1508,7 +1508,10 @@ pub(crate) fn run_repl_with_login(is_login: bool, trace: bool) -> RlResult<()> {
                     // Check if we now have balanced triple quotes
                     if is_triple_quotes_balanced(&multiline_buffer) {
                         let complete_input = std::mem::take(&mut multiline_buffer);
-                        let _ = rl.add_history_entry(&complete_input);
+                        // Ok(false): not added, because it repeats the last entry
+                        if let Ok(true) = rl.add_history_entry(&complete_input) {
+                            eval.record_history(&complete_input);
+                        }
 
                         // Transfer limbo from SharedState to evaluator before execution
                         {
@@ -1552,7 +1555,9 @@ pub(crate) fn run_repl_with_login(is_login: bool, trace: bool) -> RlResult<()> {
                 }
 
                 // Add to history
-                let _ = rl.add_history_entry(trimmed);
+                if let Ok(true) = rl.add_history_entry(trimmed) {
+                    eval.record_history(trimmed);
+                }
 
                 // Handle built-in REPL commands (dot-prefix)
                 match trimmed {

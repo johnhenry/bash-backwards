@@ -633,12 +633,11 @@ impl Evaluator {
 
     /// history-t: history-t -> Table{index, command}
     ///
-    /// MVP (issue #27): reads the saved REPL history file
-    /// (~/.hsab_history). The current session's in-memory entries are only
-    /// visible after they are flushed on REPL exit.
+    /// The saved REPL history file (~/.hsab_history), which the REPL writes on
+    /// exit, followed by the lines entered in this session.
     pub(crate) fn builtin_history_t(&mut self) -> Result<(), EvalError> {
         let columns = vec!["index".to_string(), "command".to_string()];
-        let mut rows: Vec<Vec<Value>> = Vec::new();
+        let mut lines: Vec<String> = Vec::new();
 
         let history_path = std::env::var("HOME")
             .map(|h| Path::new(&h).join(".hsab_history"))
@@ -646,15 +645,21 @@ impl Evaluator {
 
         if let Some(path) = history_path {
             if let Ok(content) = fs::read_to_string(&path) {
-                for (i, line) in content
-                    .lines()
-                    .filter(|l| !l.is_empty() && *l != "#V2")
-                    .enumerate()
-                {
-                    rows.push(vec![Value::Int(i as i64), Value::Literal(line.to_string())]);
-                }
+                lines.extend(
+                    content
+                        .lines()
+                        .filter(|l| !l.is_empty() && *l != "#V2")
+                        .map(str::to_string),
+                );
             }
         }
+        lines.extend(self.session_history.iter().cloned());
+
+        let rows = lines
+            .into_iter()
+            .enumerate()
+            .map(|(i, line)| vec![Value::Int(i as i64), Value::Literal(line)])
+            .collect();
 
         self.stack.push(Value::Table { columns, rows });
         self.last_exit_code = 0;
