@@ -174,3 +174,11 @@ fn test_unicode_ge() {
     let exit_code = eval_exit_code("10 5 ≥");
     assert_eq!(exit_code, 0);
 }
+
+// === i64::MIN / -1 (issue #38) ===
+
+#[test]
+fn test_div_int_min_by_minus_one_promotes_to_bigint() {
+    let output = eval("-9223372036854775808 -1 div").unwrap();
+    assert_eq!(output.trim(), "9223372036854775808");
+}
